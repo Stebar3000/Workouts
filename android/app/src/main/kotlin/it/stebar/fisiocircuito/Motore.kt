@@ -88,6 +88,22 @@ class Motore(private val passi: List<Passo>, private val uscita: Uscita) {
         entra(j)
     }
 
+    /**
+     * Torna all'inizio del blocco in corso; se il blocco è appena cominciato
+     * (meno di 3 secondi), torna all'inizio di quello prima.
+     */
+    fun indietro() {
+        if (!attivo) return
+        inPausa = false
+        val inizio = (indice downTo 0).first { passi[it].inizioBlocco }
+        val appenaIniziato = indice == inizio && passi[indice].secondi - t < 3
+        val j = if (appenaIniziato && inizio > 0) (inizio - 1 downTo 0).first { passi[it].inizioBlocco } else inizio
+        entra(j)
+    }
+
+    /** Secondi che mancano alla fine dell'allenamento. */
+    fun secondiRimanenti(): Int = t + passi.drop(indice + 1).sumOf { it.secondi }
+
     fun ferma() {
         handler.removeCallbacks(tick)
         attivo = false

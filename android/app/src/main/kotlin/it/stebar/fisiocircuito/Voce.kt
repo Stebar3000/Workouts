@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -23,8 +24,12 @@ class Voce(context: Context, private val esito: (String?) -> Unit) : TextToSpeec
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(attributi)
         .build()
-    private val inCoda = AtomicInteger(0)
+    /** Frasi in attesa o in corso: si tiene l'elenco, così una frase interrotta non confonde il conto. */
+    private val inCoda = Collections.synchronizedSet(mutableSetOf<String>())
     private val contatore = AtomicInteger(0)
+
+    /** Avvisato (su un thread qualsiasi) quando l'app comincia o smette di parlare. */
+    @Volatile var parlando: ((Boolean) -> Unit)? = null
     private var pronta = false
     private val tts = TextToSpeech(context.applicationContext, this)
 
@@ -41,10 +46,10 @@ class Voce(context: Context, private val esito: (String?) -> Unit) : TextToSpeec
         }
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {}
-            override fun onDone(utteranceId: String?) = fineFrase()
+            override fun onDone(utteranceId: String?) = fineFrase(utteranceId)
             @Deprecated("Richiesto dalla classe base")
-            override fun onError(utteranceId: String?) = fineFrase()
-            override fun onStop(utteranceId: String?, interrupted: Boolean) = fineFrase()
+            override fun onError(utteranceId: String?) = fineFrase(utteranceId)
+            override fun onStop(utteranceId: String?, interrupted: Boolean) = fineFrase(utteranceId)
         })
         pronta = true
         esito(null)
@@ -52,29 +57,41 @@ class Voce(context: Context, private val esito: (String?) -> Unit) : TextToSpeec
 
     fun parla(testo: String) {
         if (!pronta || testo.isBlank()) return
-        if (inCoda.getAndIncrement() == 0) audio.requestAudioFocus(focus)
-        tts.speak(testo, TextToSpeech.QUEUE_ADD, null, "f" + contatore.incrementAndGet())
+        val id = "f" + contatore.incrementAndGet()
+        val primo = synchronized(inCoda) { inCoda.isEmpty().also { inCoda.add(id) } }
+        if (primo) {
+            audio.requestAudioFocus(focus)
+            parlando?.invoke(true)
+        }
+        tts.speak(testo, TextToSpeech.QUEUE_ADD, null, id)
     }
 
     /** Svuota la coda e parla subito (per "pausa" e "riprendo"). */
     fun parlaSubito(testo: String) {
         if (!pronta) return
-        tts.stop()
-        inCoda.set(0)
+        svuota()
         parla(testo)
     }
 
     fun zitta() {
         if (!pronta) return
-        tts.stop()
-        inCoda.set(0)
-        audio.abandonAudioFocusRequest(focus)
+        svuota()
     }
 
-    private fun fineFrase() {
-        if (inCoda.decrementAndGet() <= 0) {
-            inCoda.set(0)
+    private fun svuota() {
+        tts.stop()
+        val cerano = synchronized(inCoda) { inCoda.isNotEmpty().also { inCoda.clear() } }
+        if (cerano) {
             audio.abandonAudioFocusRequest(focus)
+            parlando?.invoke(false)
+        }
+    }
+
+    private fun fineFrase(id: String?) {
+        val finito = synchronized(inCoda) { inCoda.remove(id) && inCoda.isEmpty() }
+        if (finito) {
+            audio.abandonAudioFocusRequest(focus)
+            parlando?.invoke(false)
         }
     }
 

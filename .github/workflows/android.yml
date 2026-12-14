@@ -24,6 +24,17 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
+      - name: Modello vocale italiano (una volta sola)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view modello-voce-it >/dev/null 2>&1; then
+            curl -fL --retry 3 -o vosk-model-small-it.zip https://alphacephei.com/vosk/models/vosk-model-small-it-0.22.zip
+            gh release create modello-voce-it vosk-model-small-it.zip --prerelease \
+              --title "Modello vocale italiano (Vosk small it 0.22)" \
+              --notes "Scaricato dall'app al primo avvio per i comandi a voce senza internet. Licenza Apache 2.0, alphacephei.com/vosk."
+          fi
+
       - name: Costruzione
         working-directory: android
         run: gradle assembleRelease --no-daemon --stacktrace
@@ -38,7 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VER="2.0.${GITHUB_RUN_NUMBER}"
+          VER="2.1.${GITHUB_RUN_NUMBER}"
           cp android/app/build/outputs/apk/release/app-release.apk FisioCircuito.apk
           gh release create "v$VER" FisioCircuito.apk \
             --title "FisioCircuito $VER" \

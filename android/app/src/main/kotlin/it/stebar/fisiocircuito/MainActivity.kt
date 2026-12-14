@@ -1,11 +1,15 @@
 package it.stebar.fisiocircuito
 
+import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -37,8 +41,14 @@ class MainActivity : Activity() {
     private lateinit var btnInizia: Button
     private lateinit var rigaComandi: LinearLayout
     private lateinit var btnPausa: Button
+    private lateinit var tvVoce: TextView
 
     private lateinit var voce: Voce
+    private lateinit var ascolto: Ascolto
+    private var statoVoce: String? = "Preparo i comandi vocali…"
+    private var dialogStop: AlertDialog? = null
+    private val principale = Handler(Looper.getMainLooper())
+    private val riattivaAscolto = Runnable { ascolto.sospendi(false) }
     private var circuito: Circuito? = null
     private var motore: Motore? = null
     private var avvisoVoce: String? = null
@@ -67,7 +77,36 @@ class MainActivity : Activity() {
                 ultimoEsito?.let(::mostraPronto)
             }
         }
+        ascolto = Ascolto(this)
+        voce.parlando = { parla ->
+            principale.post {
+                principale.removeCallbacks(riattivaAscolto)
+                if (parla) ascolto.sospendi(true) else principale.postDelayed(riattivaAscolto, 500)
+            }
+        }
+        if (!microfonoConsentito()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        Thread {
+            ascolto.prepara { msg ->
+                runOnUiThread {
+                    statoVoce = msg
+                    if (motore?.attivo != true) ultimoEsito?.let(::mostraPronto)
+                }
+            }
+        }.start()
         mostraAttesa()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (motore?.attivo != true) ultimoEsito?.let(::mostraPronto)
+    }
+
+    private fun microfonoConsentito() =
+        checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun onStart() {
+        super.onStart()
+        if (motore?.attivo == true) avviaAscolto()
     }
 
     override fun onResume() {
@@ -88,10 +127,12 @@ class MainActivity : Activity() {
         // Se il telefono si blocca o si esce dall'app, l'allenamento si ferma in pausa.
         val m = motore
         if (m != null && m.attivo && !m.inPausa) cambiaPausa()
+        ascolto.ferma()
     }
 
     override fun onDestroy() {
         motore?.ferma()
+        ascolto.ferma()
         voce.chiudi()
         super.onDestroy()
     }
@@ -138,8 +179,13 @@ class MainActivity : Activity() {
         circuito = c
         val righe = mutableListOf("v${BuildConfig.VERSION_NAME} · ${esito.messaggio}")
         avvisoVoce?.let { righe += it }
+        val problemaComandi = when {
+            !microfonoConsentito() -> "Microfono non consentito: comandi vocali spenti"
+            else -> statoVoce
+        }
+        righe += problemaComandi ?: "Comandi vocali pronti"
         tvSetup.text = righe.joinToString("\n")
-        tvSetup.setTextColor(if (esito.avviso || avvisoVoce != null) giallo else verde)
+        tvSetup.setTextColor(if (esito.avviso || avvisoVoce != null || (problemaComandi != null && statoVoce?.startsWith("Scarico") != true && statoVoce?.startsWith("Preparo") != true)) giallo else verde)
         tvSetup.visibility = View.VISIBLE
 
         tvStato.text = Piano.statoGiri(c.giri).uppercase()
@@ -183,6 +229,7 @@ class MainActivity : Activity() {
             btnInizia.visibility = View.VISIBLE
             tvSetup.visibility = View.VISIBLE
             disattivaIndietro()
+            fermaAscolto()
             caricaCircuitoSilenzioso()
         }
     }
@@ -212,6 +259,7 @@ class MainActivity : Activity() {
         rigaComandi.visibility = View.VISIBLE
         attivaIndietro()
         m.avvia()
+        avviaAscolto()
     }
 
     private fun cambiaPausa() {
@@ -240,22 +288,93 @@ class MainActivity : Activity() {
 
     private fun chiediStop() {
         val m = motore ?: return
-        if (!m.attivo) return
+        if (!m.attivo || dialogStop != null) return
         val eraInPausa = m.inPausa
         if (!eraInPausa) cambiaPausa()
-        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        voce.parla("Vuoi interrompere l'allenamento? Rispondi sì oppure no.")
+        dialogStop = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Interrompere l'allenamento?")
-            .setPositiveButton("Interrompi") { _, _ ->
-                m.ferma()
-                voce.zitta()
-                disattivaIndietro()
-                btnInizia.text = "INIZIA"
-                mostraAttesa()
-                caricaCircuito()
-            }
+            .setMessage("Puoi rispondere anche a voce: sì oppure no.")
+            .setPositiveButton("Interrompi") { _, _ -> interrompi() }
             .setNegativeButton("Continua") { _, _ -> if (!eraInPausa) cambiaPausa() }
             .setOnCancelListener { if (!eraInPausa) cambiaPausa() }
+            .setOnDismissListener { dialogStop = null }
             .show()
+    }
+
+    private fun interrompi() {
+        val m = motore ?: return
+        m.ferma()
+        voce.zitta()
+        fermaAscolto()
+        disattivaIndietro()
+        btnInizia.text = "INIZIA"
+        mostraAttesa()
+        caricaCircuito()
+    }
+
+    private fun tornaIndietro() {
+        val m = motore ?: return
+        voce.zitta()
+        tvPausa.visibility = View.GONE
+        btnPausa.text = "PAUSA"
+        m.indietro()
+    }
+
+    // ---------------------------------------------------------------- comandi a voce
+
+    private fun avviaAscolto() {
+        if (!microfonoConsentito() || !ascolto.pronto) return
+        if (ascolto.avvia(::suComando)) tvVoce.visibility = View.VISIBLE
+    }
+
+    private fun fermaAscolto() {
+        ascolto.ferma()
+        tvVoce.visibility = View.GONE
+    }
+
+    private fun suComando(c: Comando) {
+        val m = motore ?: return
+        if (!m.attivo) return
+        dialogStop?.let { d ->
+            when (c) {
+                Comando.SI, Comando.STOP -> d.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+                Comando.NO, Comando.RIPRENDI -> d.getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
+                else -> {}
+            }
+            return
+        }
+        when (c) {
+            Comando.PAUSA -> if (!m.inPausa) cambiaPausa()
+            Comando.RIPRENDI -> if (m.inPausa) cambiaPausa()
+            Comando.AVANTI -> salta()
+            Comando.INDIETRO -> tornaIndietro()
+            Comando.RIPETI -> voce.parlaSubito(descrizione(m))
+            Comando.QUANTO_MANCA -> voce.parlaSubito(quantoManca(m))
+            Comando.STOP -> chiediStop()
+            Comando.SI, Comando.NO -> {}
+        }
+    }
+
+    private fun situazione(p: Passo, t: Int) =
+        if (p.fase == Fase.ESECUZIONE && p.dettaglio.isNotEmpty()) "${p.dettaglio}."
+        else "Mancano $t secondi."
+
+    private fun descrizione(m: Motore): String {
+        val p = m.passoCorrente() ?: return ""
+        return listOf("${p.stato}.", "${p.titolo.replace("\n", " ")}.", situazione(p, m.secondiCorrenti()), "${p.prossimo}.")
+            .joinToString(" ")
+    }
+
+    private fun quantoManca(m: Motore): String {
+        val p = m.passoCorrente() ?: return ""
+        val s = m.secondiRimanenti()
+        val fine = when {
+            s < 60 -> "$s secondi"
+            (s + 30) / 60 == 1 -> "un minuto"
+            else -> "${(s + 30) / 60} minuti"
+        }
+        return "${situazione(p, m.secondiCorrenti())} Alla fine dell'allenamento: $fine."
     }
 
     private fun attivaIndietro() {
@@ -380,6 +499,11 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
 
+        tvVoce = testo(14f, grigio).apply {
+            text = "Comandi a voce: pausa · riprendi · avanti · indietro · ripeti · quanto manca · stop"
+            visibility = View.GONE
+        }
+
         btnInizia = pulsante("INIZIA", verde, Color.BLACK, 34f).apply { setOnClickListener { inizia() } }
         btnPausa = pulsante("PAUSA", giallo, Color.BLACK, 22f).apply { setOnClickListener { cambiaPausa() } }
         val btnSalta = pulsante("SALTA", Color.parseColor("#424242"), Color.WHITE, 22f).apply { setOnClickListener { salta() } }
@@ -407,6 +531,7 @@ class MainActivity : Activity() {
         radice.addView(View(this), riempi())
         radice.addView(btnInizia, LinearLayout.LayoutParams(largo, dp(110)))
         radice.addView(rigaComandi, LinearLayout.LayoutParams(largo, contenuto))
+        radice.addView(tvVoce, LinearLayout.LayoutParams(largo, contenuto).apply { topMargin = dp(8) })
         return radice
     }
 }
