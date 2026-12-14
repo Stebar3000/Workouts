@@ -226,7 +226,7 @@ class MainActivity : Activity() {
             m.pausa()
             voce.parlaSubito("Pausa")
             tvPausa.visibility = View.VISIBLE
-            btnPausa.text = "RIPRENDI"
+            btnPausa.text = "RIPRESA"
         }
     }
 
@@ -337,7 +337,10 @@ class MainActivity : Activity() {
     private fun pulsante(scritta: String, sfondo: Int, colore: Int, sp: Float) = Button(this).apply {
         text = scritta
         isAllCaps = false
+        maxLines = 1
         setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+        // Se la scritta non entra, rimpicciolisce invece di andare a capo.
+        setAutoSizeTextTypeUniformWithConfiguration(12, sp.toInt(), 1, TypedValue.COMPLEX_UNIT_SP)
         setTextColor(colore)
         typeface = Typeface.DEFAULT_BOLD
         stateListAnimator = null
