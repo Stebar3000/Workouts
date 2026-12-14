@@ -34,7 +34,8 @@ class Ascolto(private val context: Context) {
             "ripeti" to Comando.RIPETI,
             "quanto manca" to Comando.QUANTO_MANCA,
             "stop" to Comando.STOP, "basta" to Comando.STOP,
-            "sì" to Comando.SI, "si" to Comando.SI, "no" to Comando.NO,
+            "sì" to Comando.SI, "si" to Comando.SI, "confermo" to Comando.SI,
+            "no" to Comando.NO, "annulla" to Comando.NO,
         )
     }
 
@@ -44,6 +45,10 @@ class Ascolto(private val context: Context) {
     private var modello: Model? = null
     private var servizio: SpeechService? = null
     private var riconoscitore: Recognizer? = null
+
+    // Riconoscimento rapido: si agisce già sui risultati parziali, senza aspettare il silenzio.
+    private var candidato: Comando? = null
+    private var giaEseguitoInQuestaFrase = false
 
     @Volatile var pronto = false
         private set
@@ -119,11 +124,12 @@ class Ascolto(private val context: Context) {
         return try {
             val grammatica = (FRASI.keys + "[unk]").joinToString(",", "[", "]") { "\"$it\"" }
             val r = Recognizer(m, 16000f, grammatica)
+            r.setEndpointerMode(1) // SHORT: chiude prima le frasi
             val s = SpeechService(r, 16000f)
             s.startListening(object : RecognitionListener {
-                override fun onPartialResult(hypothesis: String?) {}
-                override fun onResult(hypothesis: String?) = interpreta(hypothesis, suComando)
-                override fun onFinalResult(hypothesis: String?) = interpreta(hypothesis, suComando)
+                override fun onPartialResult(hypothesis: String?) = parziale(hypothesis, suComando)
+                override fun onResult(hypothesis: String?) = finale(hypothesis, suComando)
+                override fun onFinalResult(hypothesis: String?) = finale(hypothesis, suComando)
                 override fun onError(exception: Exception?) {}
                 override fun onTimeout() {}
             })
@@ -135,10 +141,33 @@ class Ascolto(private val context: Context) {
         }
     }
 
-    private fun interpreta(json: String?, suComando: (Comando) -> Unit) {
-        val testo = try { JSONObject(json ?: return).optString("text").trim() } catch (_: Exception) { return }
-        val comando = FRASI[testo] ?: return
-        principale.post { suComando(comando) }
+    /** Cerca un comando nel testo, anche se è circondato da parole non riconosciute. */
+    private fun comandoIn(testo: String): Comando? {
+        val t = " " + testo.replace("[unk]", " ").trim().replace(Regex("\\s+"), " ") + " "
+        return FRASI.entries.firstOrNull { (frase, _) -> t.contains(" $frase ") }?.value
+    }
+
+    private fun campo(json: String?, nome: String): String =
+        try { JSONObject(json ?: "").optString(nome) } catch (_: Exception) { "" }
+
+    /** Risultato parziale: se lo stesso comando compare due volte di fila, si esegue subito. */
+    private fun parziale(json: String?, suComando: (Comando) -> Unit) {
+        if (giaEseguitoInQuestaFrase) return
+        val c = comandoIn(campo(json, "partial"))
+        if (c != null && c == candidato) {
+            giaEseguitoInQuestaFrase = true
+            principale.post { suComando(c) }
+        } else {
+            candidato = c
+        }
+    }
+
+    /** Fine della frase: si esegue il comando solo se non è già stato eseguito dal parziale. */
+    private fun finale(json: String?, suComando: (Comando) -> Unit) {
+        val c = comandoIn(campo(json, "text"))
+        if (c != null && !giaEseguitoInQuestaFrase) principale.post { suComando(c) }
+        giaEseguitoInQuestaFrase = false
+        candidato = null
     }
 
     /** Mentre l'app parla il microfono non ascolta, per non sentire sé stessa. */

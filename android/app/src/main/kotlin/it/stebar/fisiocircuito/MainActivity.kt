@@ -81,7 +81,7 @@ class MainActivity : Activity() {
         voce.parlando = { parla ->
             principale.post {
                 principale.removeCallbacks(riattivaAscolto)
-                if (parla) ascolto.sospendi(true) else principale.postDelayed(riattivaAscolto, 500)
+                if (parla) ascolto.sospendi(true) else principale.postDelayed(riattivaAscolto, 300)
             }
         }
         if (!microfonoConsentito()) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
