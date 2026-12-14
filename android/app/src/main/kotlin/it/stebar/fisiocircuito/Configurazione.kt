@@ -23,7 +23,8 @@ data class EsitoCaricamento(
 object Configurazione {
 
     /** Link di condivisione Dropbox di Sviluppo/Workouts/circuito.json (vuoto = non ancora impostato). */
-    const val LINK_DROPBOX = ""
+    const val LINK_DROPBOX =
+        "https://www.dropbox.com/scl/fi/8l4jgl1dkk1p6yzwdvhgq/circuito.json?rlkey=o60wrbhj8bq647ph027hxccda&st=f14hvm0e&dl=0"
 
     private const val COPIA = "circuito_buono.json"
 

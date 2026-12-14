@@ -18,24 +18,20 @@ android {
         versionName = "2.0.$buildNumber"
     }
 
+    // Chiave di firma tenuta nel repository (scelta di Stefano: app personale, niente segreti da gestire).
     signingConfigs {
         create("release") {
-            val ks = System.getenv("KEYSTORE_FILE")
-            if (ks != null) {
-                storeFile = file(ks)
-                storePassword = System.getenv("KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEYSTORE_PASSWORD")
-            }
+            storeFile = rootProject.file("firma/fisiocircuito.p12")
+            storePassword = rootProject.file("firma/password.txt").readText().trim()
+            keyAlias = "fisiocircuito"
+            keyPassword = storePassword
         }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            if (System.getenv("KEYSTORE_FILE") != null) {
-                signingConfig = signingConfigs.getByName("release")
-            }
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
